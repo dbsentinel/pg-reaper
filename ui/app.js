@@ -409,7 +409,7 @@ async function boot() {
 }
 
 /** Tudo que só faz sentido com sessão válida. */
-async function start() {
+async function start(preferredDb = null) {
   hideLogin();
   const cfg = await api('/api/config');
   if (!cfg.ok) { toast('falha ao ler configuracao', 'err', 0); return; }
@@ -425,13 +425,21 @@ async function start() {
     if (typeof showSettings === 'function') showSettings(true);
     return;
   }
+  const preferred = preferredDb ? dbs.find(d => d.name === preferredDb) : null;
   const envs = [...new Set(dbs.map(d => d.env))];
   const savedEnv = store.get('env', null);
-  S.env = envs.includes(savedEnv) ? savedEnv : (envs.includes('prod') ? 'prod' : envs[0]);
+  S.env = preferred
+    ? preferred.env
+    : (envs.includes(savedEnv) ? savedEnv : (envs.includes('prod') ? 'prod' : envs[0]));
 
   const inEnv = dbs.filter(d => d.env === S.env).map(d => d.name);
   const saved = store.get('selected', null);
-  S.selected = inEnv.includes(saved) ? saved : inEnv[0];
+  S.selected = preferred
+    ? preferred.name
+    : (inEnv.includes(saved) ? saved : inEnv[0]);
+
+  store.set('env', S.env);
+  store.set('selected', S.selected);
 
   S.view = ['triage', 'wal'].includes(store.get('view', '')) ? store.get('view') : 'triage';
   applyView();
@@ -440,6 +448,7 @@ async function start() {
   checkHealth();
   await loadAll(true);
 }
+window.start = start;
 
 // ───────────────────────────── login ─────────────────────────────
 

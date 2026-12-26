@@ -18,6 +18,14 @@
     $id('sf-drop-creds').hidden = !$id('inst-drop-en').checked;
   }
 
+  function syncEnterButton() {
+    const enterBtn = $id('btn-enter-inst');
+    const saveBtn = $id('btn-save-inst');
+    const hasSaved = !!currentEditing;
+    if (enterBtn) enterBtn.hidden = !hasSaved;
+    if (saveBtn) saveBtn.className = hasSaved ? 'btn' : 'btn primary';
+  }
+
   window.resetInstanceForm = function () {
     currentEditing = null;
     $id('inst-form-title').textContent = 'Adicionar instância';
@@ -41,6 +49,7 @@
     $id('inst-drop-pass').value = '';
     $id('btn-del-inst').hidden = true;
     syncCredToggles();
+    syncEnterButton();
     setMsg('');
   };
 
@@ -67,6 +76,7 @@
     $id('inst-drop-pass').value = '';
     $id('btn-del-inst').hidden = false;
     syncCredToggles();
+    syncEnterButton();
     setMsg('');
   }
 
@@ -107,28 +117,86 @@
     }
 
     for (const inst of data.instances) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'inst-item' + (currentEditing === inst.name ? ' active' : '');
+      const card = document.createElement('div');
+      card.className = 'inst-item' + (currentEditing === inst.name ? ' active' : '');
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
       const envCls = inst.env === 'hml' ? 'info' : 'warn';
-      btn.innerHTML = `
+      card.innerHTML = `
         <div class="inst-item-top">
           <b>${esc(inst.label || inst.name)}</b>
           <span class="mini ${envCls}">${esc((inst.env || 'prod').toUpperCase())}</span>
         </div>
         <div class="inst-item-sub">${esc(inst.host)}:${inst.port}/${esc(inst.database)}</div>
+        <div class="inst-item-actions">
+          <button type="button" class="btn tiny inst-enter-btn" title="Abrir ${esc(inst.label || inst.name)} no app">Acessar →</button>
+        </div>
       `;
-      btn.onclick = () => {
+      const selectForEdit = () => {
         fillForm(inst);
         renderSettingsList(cachedSettings);
       };
-      listEl.appendChild(btn);
+      card.onclick = selectForEdit;
+      card.onkeydown = ev => {
+        if (ev.target === card && (ev.key === 'Enter' || ev.key === ' ')) {
+          ev.preventDefault();
+          selectForEdit();
+        }
+      };
+      card.querySelector('.inst-enter-btn').onclick = ev => {
+        ev.stopPropagation();
+        enterInstance(inst.name);
+      };
+      listEl.appendChild(card);
 
       const opt = document.createElement('option');
       opt.value = inst.name;
       opt.textContent = inst.label || inst.name;
       if (inst.name === data.authDatabase) opt.selected = true;
       authSel.appendChild(opt);
+    }
+  }
+
+  async function refreshSession() {
+    if (typeof api !== 'function') return {};
+    const sess = await api('/api/session');
+    S.session = sess.body || {};
+    const logoutBtn = $id('logout');
+    if (logoutBtn) logoutBtn.hidden = S.session.requireLogin === false;
+    return S.session;
+  }
+
+  async function enterInstance(name) {
+    const targetName = name || currentEditing;
+    if (!targetName) return;
+    const enterBtn = $id('btn-enter-inst');
+    if (enterBtn) { enterBtn.disabled = true; enterBtn.textContent = 'Abrindo…'; }
+    try {
+      const sess = await refreshSession();
+      if (sess.hasDatabases === false) {
+        setMsg('Cadastre e salve pelo menos uma instância antes de acessar.', 'err');
+        return;
+      }
+      if (typeof store !== 'undefined') {
+        const inst = cachedSettings?.instances?.find(i => i.name === targetName);
+        if (inst?.env) store.set('env', inst.env);
+        store.set('selected', targetName);
+      }
+      $id('settings-scrim').hidden = true;
+      if (!sess.authenticated) {
+        if (typeof showLogin === 'function') {
+          const authLabel = sess.authTarget || targetName;
+          showLogin(`Faça login no Postgres (${authLabel}) para acessar o app.`);
+        }
+        return;
+      }
+      if (typeof start === 'function') {
+        await start(targetName);
+      }
+    } catch (e) {
+      setMsg(String(e), 'err');
+    } finally {
+      if (enterBtn) { enterBtn.disabled = false; enterBtn.textContent = 'Acessar instância →'; }
     }
   }
 
@@ -145,14 +213,35 @@
   window.showSettings = async function (welcome = false) {
     $id('settings-scrim').hidden = false;
     await loadSettings();
-    if (welcome && (!cachedSettings || cachedSettings.instances.length === 0)) {
+    const instances = cachedSettings?.instances || [];
+    if (instances.length === 0) {
       resetInstanceForm();
-      setMsg('Bem-vindo ao PG REAPER! Cadastre sua primeira instância PostgreSQL para começar — senhas são salvas cifradas no Windows DPAPI.', 'info');
+      if (welcome) {
+        setMsg('Bem-vindo ao PG REAPER! Cadastre sua primeira instância PostgreSQL para começar — senhas são salvas cifradas no Windows DPAPI.', 'info');
+      }
+      return;
+    }
+    const existing = currentEditing && instances.find(i => i.name === currentEditing);
+    const active = existing
+      || (typeof S !== 'undefined' && S.selected && instances.find(i => i.name === S.selected))
+      || instances[0];
+    if (active) {
+      fillForm(active);
+      renderSettingsList(cachedSettings);
     }
   };
 
-  window.hideSettings = function () {
+  window.hideSettings = async function () {
     $id('settings-scrim').hidden = true;
+    try {
+      const sess = await refreshSession();
+      if (!sess.authenticated && sess.hasDatabases !== false && typeof showLogin === 'function') {
+        const authLabel = sess.authTarget || '';
+        showLogin(authLabel ? `Faça login no Postgres (${authLabel}) para acessar o app.` : undefined);
+      }
+    } catch {
+      /* segue fechado se a sessao nao puder ser consultada */
+    }
   };
 
   async function testConn() {
@@ -162,7 +251,10 @@
     setMsg('Conectando ao PostgreSQL…', 'info');
     try {
       const r = await window.__TAURI__.core.invoke('test_instance_connection', { input: collectInput() });
-      setMsg(`Conectado em ${r.ms} ms · PG ${r.version} · usuário ${r.user}`, 'ok');
+      const hint = currentEditing
+        ? ' · Clique em "Acessar instância →" para entrar.'
+        : ' · Agora clique em "Salvar instância".';
+      setMsg(`Conectado em ${r.ms} ms · PG ${r.version} · usuário ${r.user}${hint}`, 'ok');
     } catch (e) {
       setMsg(String(e), 'err');
     } finally {
@@ -177,16 +269,17 @@
     btn.disabled = true;
     try {
       const r = await window.__TAURI__.core.invoke('save_instance', { input: collectInput() });
-      setMsg(`Instância '${r.name}' salva no cofre Windows DPAPI.`, 'ok');
       await loadSettings();
       const saved = cachedSettings.instances.find(i => i.name === r.name);
-      if (saved) fillForm(saved);
+      if (saved) {
+        fillForm(saved);
+        renderSettingsList(cachedSettings);
+      }
+      setMsg(`Instância '${r.name}' salva no cofre Windows DPAPI. Clique em "Acessar instância →" para entrar.`, 'ok');
       if (typeof toast === 'function') toast(`Instância <b>${esc(r.name)}</b> salva`, 'ok');
-      // Atualiza sessao/tela principal se ja estiver pronto
-      const sess = await api('/api/session');
-      S.session = sess.body || {};
-      if (S.session.authenticated && typeof start === 'function') {
-        await start();
+      const sess = await refreshSession();
+      if (sess.authenticated && typeof start === 'function') {
+        await start(r.name);
       }
     } catch (err) {
       setMsg(String(err), 'err');
@@ -203,9 +296,8 @@
       resetInstanceForm();
       await loadSettings();
       if (typeof toast === 'function') toast('Instância removida', 'info');
-      const sess = await api('/api/session');
-      S.session = sess.body || {};
-      if (S.session.authenticated && typeof start === 'function') await start();
+      const sess = await refreshSession();
+      if (sess.authenticated && typeof start === 'function') await start();
     } catch (err) {
       setMsg(String(err), 'err');
     }
@@ -217,6 +309,7 @@
         requireLogin: $id('cfg-require-login').checked,
         authDatabase: $id('cfg-auth-db').value || '',
       });
+      await refreshSession();
       setMsg('Preferência de autenticação salva.', 'ok');
       if (typeof toast === 'function') toast('Configuração de login atualizada', 'ok');
     } catch (err) {
@@ -231,6 +324,7 @@
     $id('inst-drop-en').onchange = syncCredToggles;
     $id('btn-test-inst').onclick = testConn;
     $id('btn-del-inst').onclick = delInst;
+    $id('btn-enter-inst').onclick = () => enterInstance(currentEditing);
     $id('instance-form').onsubmit = saveInst;
     $id('btn-save-auth').onclick = saveAuth;
     document.addEventListener('keydown', e => {
