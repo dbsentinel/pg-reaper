@@ -67,6 +67,9 @@ fn build_pg_config(
     let mut opts = format!("-c statement_timeout={timeout_ms} -c lock_timeout=2000 -c idle_in_transaction_session_timeout=15000");
     if read_only {
         opts.push_str(" -c default_transaction_read_only=on");
+    } else {
+        // Garante escrita mesmo se a role tiver ALTER ROLE ... SET default_transaction_read_only = on
+        opts.push_str(" -c default_transaction_read_only=off");
     }
     pg.options(&opts);
     pg
@@ -242,7 +245,7 @@ pub async fn connect_maint(
     pg.application_name(app_name);
     pg.connect_timeout(Duration::from_secs(srv.connect_timeout_s.max(2)));
     pg.options(&format!(
-        "-c statement_timeout={statement_timeout_ms} -c lock_timeout={lock_timeout_ms} -c idle_in_transaction_session_timeout=0"
+        "-c statement_timeout={statement_timeout_ms} -c lock_timeout={lock_timeout_ms} -c idle_in_transaction_session_timeout=0 -c default_transaction_read_only=off"
     ));
 
     match db.ssl_mode {

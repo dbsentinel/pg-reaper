@@ -87,6 +87,9 @@ pub struct ExtStatus {
     pub name: String,
     pub installed: bool,
     pub available: bool,
+    pub trusted: bool,
+    pub requires_superuser: bool,
+    pub current_user_is_super: bool,
     pub installed_version: Option<String>,
     pub default_version: Option<String>,
     pub description: String,
@@ -901,14 +904,28 @@ async fn one(cfg: &AppConfig, d: &DatabaseEntry) -> DbPerf {
 }
 
 async fn fetch_extensions(client: &tokio_postgres::Client) -> Vec<ExtStatus> {
+    let is_super: bool = db::query_one_map(
+        client,
+        "SELECT rolsuper FROM pg_roles WHERE rolname = current_user",
+        &[],
+    )
+    .await
+    .ok()
+    .flatten()
+    .and_then(|r| get_bool(&r, "rolsuper"))
+    .unwrap_or(false);
+
     let sql = r#"
 SELECT
   a.name,
   a.default_version,
   e.extversion AS installed_version,
+  coalesce(v.trusted, false) AS trusted,
   coalesce(a.comment, '') AS comment
 FROM pg_available_extensions a
 LEFT JOIN pg_extension e ON e.extname = a.name
+LEFT JOIN pg_available_extension_versions v
+       ON v.name = a.name AND v.version = a.default_version
 WHERE a.name = ANY($1)
 ORDER BY a.name
 "#;
@@ -930,10 +947,14 @@ ORDER BY a.name
             };
             if let Some(r) = by_name.get(*name) {
                 let inst_ver = get_str(r, "installed_version").map(|s| s.to_string());
+                let trusted = get_bool(r, "trusted").unwrap_or(false);
                 ExtStatus {
                     name: (*name).into(),
                     installed: inst_ver.is_some(),
                     available: true,
+                    trusted,
+                    requires_superuser: !trusted && !is_super,
+                    current_user_is_super: is_super,
                     installed_version: inst_ver,
                     default_version: get_str(r, "default_version").map(|s| s.to_string()),
                     description: desc.into(),
@@ -943,6 +964,9 @@ ORDER BY a.name
                     name: (*name).into(),
                     installed: false,
                     available: false,
+                    trusted: false,
+                    requires_superuser: true,
+                    current_user_is_super: is_super,
                     installed_version: None,
                     default_version: None,
                     description: format!("{desc} (pacote nao instalado no servidor)"),
@@ -1848,6 +1872,8 @@ pub async fn install_extension(
     operator: &str,
     database: &str,
     extension: &str,
+    admin_user: Option<&str>,
+    admin_password: Option<&str>,
 ) -> (u16, Value) {
     let ext = extension.trim().to_lowercase();
     if !ALLOWED_EXTENSIONS.contains(&ext.as_str()) {
@@ -1860,32 +1886,87 @@ pub async fn install_extension(
         return (404, json!({ "ok": false, "error": format!("banco '{database}' nao configurado.") }));
     };
 
-    let client = match db::connect_for(db_cfg, &cfg.server, ConnKind::Write).await {
-        Ok(c) => c,
-        Err(e) => return (500, json!({ "ok": false, "error": e })),
+    // Permite credencial administrativa efemera (ex.: postgres) apenas para esta acao,
+    // sem gravar senha em disco nem em log.
+    let used_admin = admin_user.map(|u| !u.trim().is_empty()).unwrap_or(false)
+        && admin_password.map(|p| !p.is_empty()).unwrap_or(false);
+
+    let client = if used_admin {
+        let au = admin_user.unwrap().trim();
+        let ap = admin_password.unwrap();
+        match db::connect_raw(
+            db_cfg,
+            &cfg.server,
+            au,
+            ap,
+            false,
+            15000,
+            &format!("pg_reaper/ext_admin:{}", db_cfg.name),
+        )
+        .await
+        {
+            Ok(c) => c,
+            Err(e) => {
+                return (
+                    401,
+                    json!({
+                        "ok": false,
+                        "needsSuperuser": false,
+                        "error": format!("Falha ao conectar como '{au}': {e}")
+                    }),
+                )
+            }
+        }
+    } else {
+        match db::connect_for(db_cfg, &cfg.server, ConnKind::Write).await {
+            Ok(c) => c,
+            Err(e) => return (500, json!({ "ok": false, "error": e })),
+        }
     };
 
     let ddl = format!("CREATE EXTENSION IF NOT EXISTS {};", quote_ident(&ext));
     match client.batch_execute(&ddl).await {
         Ok(_) => {
-            let msg = format!("Extensao '{ext}' instalada/verificada em {}.", db_cfg.label);
+            // Quando instalada como superuser, ja concede pg_stat_scan_tables para a role do app
+            // conseguir executar pgstattuple_approx/pgstatindex sem precisar de superuser depois.
+            let mut grant_note = String::new();
+            if used_admin && ext == "pgstattuple" && !db_cfg.ro_user.is_empty() {
+                let grant_sql = format!("GRANT pg_stat_scan_tables TO {};", quote_ident(&db_cfg.ro_user));
+                if client.batch_execute(&grant_sql).await.is_ok() {
+                    grant_note = format!(" Permissao pg_stat_scan_tables concedida para '{}'.", db_cfg.ro_user);
+                }
+            }
+            let msg = format!("Extensao '{ext}' instalada/verificada em {}.{grant_note}", db_cfg.label);
             audit_perf(cfg, operator, &db_cfg.name, "install_extension", &ext, &ddl, None, None, true, &msg);
             (200, json!({ "ok": true, "extension": ext, "message": msg }))
         }
         Err(e) => {
             let err = db::format_pg_err(&e);
-            let hint = if err.contains("42501") {
-                " A role precisa de superuser ou permissao CREATE no database (e extensao trusted)."
+            let needs_super = err.contains("42501") || err.to_lowercase().contains("permission denied");
+            let hint = if needs_super {
+                format!(
+                    " A extensao '{ext}' exige superuser para CREATE EXTENSION. Use 'Instalar como superuser' com a senha do postgres (nao sera salva)."
+                )
+            } else if err.contains("25006") || err.to_lowercase().contains("read-only") {
+                " A sessao ainda esta read-only. Verifique default_transaction_read_only da role.".into()
             } else if err.contains("shared_preload_libraries") {
-                " Configure shared_preload_libraries = 'pg_stat_statements' no postgresql.conf e reinicie o PostgreSQL."
+                " Configure shared_preload_libraries = 'pg_stat_statements' no postgresql.conf e reinicie o PostgreSQL.".into()
             } else if err.contains("0A000") || err.to_lowercase().contains("could not open extension") {
-                " O pacote da extensao precisa estar instalado no servidor PostgreSQL (community)."
+                " O pacote da extensao precisa estar instalado no sistema operacional do servidor PostgreSQL.".into()
             } else {
-                ""
+                String::new()
             };
             let full = format!("{err}{hint}");
             audit_perf(cfg, operator, &db_cfg.name, "install_extension", &ext, &ddl, None, None, false, &full);
-            (500, json!({ "ok": false, "error": full }))
+            (
+                if needs_super { 403 } else { 500 },
+                json!({
+                    "ok": false,
+                    "needsSuperuser": needs_super && !used_admin,
+                    "error": full,
+                    "ddl": ddl,
+                }),
+            )
         }
     }
 }

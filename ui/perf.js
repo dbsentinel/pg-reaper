@@ -6,6 +6,8 @@
   const bloatCache = {};    // "db:schema.table" -> result
   const idxBloatCache = {}; // "db:schema.index" -> result
   const hypoResult = {};    // dbName -> result
+  const extErrors = {};     // "db:ext" -> { error, needsSuperuser, ddl }
+  let extAdminCtx = null;   // { dbName, ext }
 
   window.cardPerf = function (d) {
     if (d.error) {
@@ -109,22 +111,51 @@
 
   function panelExtensions(d, canWrite) {
     const exts = d.extensions?.data || [];
+    const pgMaj = d.pgMajor || 18;
     const cards = exts.map(e => {
+      const errObj = extErrors[`${d.name}:${e.name}`];
       const badge = e.installed
         ? `<span class="tag ok">v${esc(e.installedVersion || '?')}</span>`
         : e.available
           ? `<span class="tag warn">não instalada</span>`
           : `<span class="tag crit">pacote ausente</span>`;
-      const action = e.installed
-        ? `<span class="muted">pronta</span>`
-        : e.available && canWrite
-          ? `<button class="btn tiny primary" onclick="perfInstallExt('${esc(d.name)}','${esc(e.name)}',this)">Instalar</button>`
-          : !e.available
-            ? `<span class="muted">instale no OS</span>`
-            : `<span class="muted">somente leitura</span>`;
-      return `<div class="ext-card ${e.installed ? 'ok' : ''}">
+
+      let noteHtml = '';
+      if (errObj) {
+        noteHtml = `<div class="ext-note err">${esc(errObj.error)}</div>`;
+      } else if (!e.installed && !e.available && e.name === 'hypopg') {
+        const debCmd = `sudo apt install postgresql-${pgMaj}-hypopg`;
+        const rpmCmd = `sudo dnf install hypopg_${pgMaj}`;
+        noteHtml = `<div class="ext-note warn">Pacote de SO ausente no servidor PG ${pgMaj}. Instale no host antes de habilitar:</div>
+          <div class="ext-cmd"><code>${esc(debCmd)}</code><button class="btn tiny" type="button" onclick="perfCopyText('${esc(debCmd)}',this)">copiar</button></div>
+          <div class="ext-cmd"><code>${esc(rpmCmd)}</code><button class="btn tiny" type="button" onclick="perfCopyText('${esc(rpmCmd)}',this)">copiar</button></div>`;
+      } else if (!e.installed && e.available && e.requiresSuperuser) {
+        noteHtml = `<div class="ext-note warn">Requer superuser para CREATE EXTENSION (não é trusted). Use "Como superuser" — a senha não será salva.</div>`;
+      }
+
+      let action = '';
+      if (e.installed) {
+        action = `<span class="muted">pronta</span>`;
+      } else if (!e.available) {
+        action = `<span class="muted">instale no OS</span>`;
+      } else if (e.requiresSuperuser) {
+        action = `<button class="btn tiny primary" onclick="perfOpenExtAdmin('${esc(d.name)}','${esc(e.name)}')">Como superuser</button>`;
+        if (canWrite) {
+          action = `<button class="btn tiny" onclick="perfInstallExt('${esc(d.name)}','${esc(e.name)}',this)">Tentar com role atual</button>` + action;
+        }
+      } else if (canWrite) {
+        action = `<button class="btn tiny primary" onclick="perfInstallExt('${esc(d.name)}','${esc(e.name)}',this)">Instalar</button>`;
+        if (errObj?.needsSuperuser) {
+          action += `<button class="btn tiny primary" onclick="perfOpenExtAdmin('${esc(d.name)}','${esc(e.name)}')">Como superuser</button>`;
+        }
+      } else {
+        action = `<button class="btn tiny primary" onclick="perfOpenExtAdmin('${esc(d.name)}','${esc(e.name)}')">Como superuser</button>`;
+      }
+
+      return `<div class="ext-card ${e.installed ? 'ok' : (errObj ? 'err' : '')}">
         <div class="ext-top"><b>${esc(e.name)}</b>${badge}</div>
         <div class="ext-desc">${esc(e.description)}</div>
+        ${noteHtml}
         <div class="ext-foot">${action}</div>
       </div>`;
     }).join('');
@@ -419,15 +450,96 @@
 
   window.perfInstallExt = async function (dbName, ext, btn) {
     if (btn) { btn.disabled = true; btn.textContent = 'Instalando…'; }
+    delete extErrors[`${dbName}:${ext}`];
     const r = await jsonPost('/api/perf/ext/install', { database: dbName, extension: ext });
     if (r.ok) {
       toast(`Extensão <b>${esc(ext)}</b> instalada!`, 'ok');
       await refreshDb(dbName);
     } else {
-      toast(`Falha ao instalar <b>${esc(ext)}</b>: ${esc(r.body.error || 'erro')}`, 'err', 10000);
-      if (btn) { btn.disabled = false; btn.textContent = 'Instalar'; }
+      const errMsg = r.body.error || 'erro desconhecido';
+      extErrors[`${dbName}:${ext}`] = {
+        error: errMsg,
+        needsSuperuser: !!r.body.needsSuperuser,
+        ddl: r.body.ddl || `CREATE EXTENSION IF NOT EXISTS ${ext};`,
+      };
+      toast(`Falha ao instalar <b>${esc(ext)}</b>: ${esc(errMsg)}`, 'err', 12000);
+      render();
+      if (r.body.needsSuperuser) {
+        window.perfOpenExtAdmin(dbName, ext);
+      }
     }
   };
+
+  window.perfOpenExtAdmin = function (dbName, ext) {
+    extAdminCtx = { dbName, ext };
+    const scrim = document.getElementById('ext-admin-scrim');
+    if (!scrim) return;
+    document.getElementById('ext-admin-title').textContent = `Instalar ${ext} como superuser`;
+    document.getElementById('ext-admin-desc').innerHTML =
+      `Executa <code>CREATE EXTENSION IF NOT EXISTS ${esc(ext)};</code>` +
+      (ext === 'pgstattuple' ? ' e concede <code>pg_stat_scan_tables</code> ao usuário do app.' : '.') +
+      ' A senha é usada apenas agora e <b>não</b> é salva em disco nem no log.';
+    document.getElementById('ext-admin-pass').value = '';
+    const errEl = document.getElementById('ext-admin-err');
+    errEl.hidden = true;
+    errEl.textContent = '';
+    scrim.hidden = false;
+    setTimeout(() => document.getElementById('ext-admin-pass').focus(), 40);
+  };
+
+  window.hideExtAdminModal = function () {
+    const scrim = document.getElementById('ext-admin-scrim');
+    if (scrim) scrim.hidden = true;
+    const pass = document.getElementById('ext-admin-pass');
+    if (pass) pass.value = '';
+    extAdminCtx = null;
+  };
+
+  window.perfCopyText = async function (text, btn) {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (btn) { btn.textContent = 'copiado'; setTimeout(() => { btn.textContent = 'copiar'; }, 1500); }
+    } catch {
+      toast('Use Ctrl+C: ' + esc(text), 'info', 8000);
+    }
+  };
+
+  window.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('ext-admin-form');
+    if (!form) return;
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (!extAdminCtx) return;
+      const { dbName, ext } = extAdminCtx;
+      const adminUser = document.getElementById('ext-admin-user').value.trim();
+      const adminPassword = document.getElementById('ext-admin-pass').value;
+      const submitBtn = document.getElementById('ext-admin-submit');
+      const errEl = document.getElementById('ext-admin-err');
+      errEl.hidden = true;
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Instalando…';
+      try {
+        const r = await jsonPost('/api/perf/ext/install', {
+          database: dbName,
+          extension: ext,
+          adminUser,
+          adminPassword,
+        });
+        if (r.ok) {
+          delete extErrors[`${dbName}:${ext}`];
+          window.hideExtAdminModal();
+          toast(esc(r.body.message || `Extensão ${ext} instalada!`), 'ok', 8000);
+          await refreshDb(dbName);
+        } else {
+          errEl.textContent = r.body.error || 'Falha ao instalar extensão.';
+          errEl.hidden = false;
+        }
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Instalar agora';
+      }
+    };
+  });
 
   window.perfMeasureTable = async function (dbName, schema, table, btn) {
     if (btn) { btn.disabled = true; btn.textContent = '…'; }

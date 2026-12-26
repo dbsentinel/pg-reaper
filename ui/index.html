@@ -299,6 +299,36 @@
   </div>
 </div>
 
+<!-- Modal efemero para instalar extensao como superuser (senha NAO e salva). -->
+<div class="qv-scrim" id="ext-admin-scrim" hidden onclick="if(event.target===this)hideExtAdminModal()">
+  <form class="qv-card" style="width:min(460px,94vw)" id="ext-admin-form" autocomplete="off">
+    <div class="qv-head">
+      <span class="qv-title" id="ext-admin-title">Instalar extensão como superuser</span>
+      <span class="spacer"></span>
+      <button class="btn tiny" type="button" onclick="hideExtAdminModal()">fechar</button>
+    </div>
+    <div class="settings-form" style="gap:10px">
+      <div class="sf-msg info" id="ext-admin-desc">
+        A senha é usada apenas para este comando e <b>não</b> é salva em disco nem registrada no log.
+      </div>
+      <div class="sf-field">
+        <label for="ext-admin-user">Usuário superuser</label>
+        <input id="ext-admin-user" type="text" value="postgres" required>
+      </div>
+      <div class="sf-field">
+        <label for="ext-admin-pass">Senha</label>
+        <input id="ext-admin-pass" type="password" placeholder="senha do postgres" required>
+      </div>
+      <div class="sf-msg err" id="ext-admin-err" hidden></div>
+      <div class="sf-actions">
+        <button class="btn" type="button" onclick="hideExtAdminModal()">Cancelar</button>
+        <span class="spacer"></span>
+        <button class="btn primary" type="submit" id="ext-admin-submit">Instalar agora</button>
+      </div>
+    </div>
+  </form>
+</div>
+
 <div id="toasts"></div>
 
 <script src="app.js"></script>

@@ -1,6 +1,6 @@
 [package]
 name = "pg-reaper"
-version = "2.1.0"
+version = "2.1.1"
 description = "PG REAPER — cockpit desktop de triagem PostgreSQL (DB Sentinel)"
 authors = ["DB Sentinel"]
 edition = "2021"

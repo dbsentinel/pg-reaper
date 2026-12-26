@@ -116,7 +116,7 @@ async function tauriApi(path, opts) {
     else if (p === '/api/kill' && method === 'POST') r = await invoke('kill_session', { req: payload });
     else if (p === '/api/wal/slot/drop' && method === 'POST') r = await invoke('drop_replication_slot', { req: payload });
     else if (p === '/api/perf') r = await invoke('get_perf', { db: u.searchParams.get('db') || null });
-    else if (p === '/api/perf/ext/install' && method === 'POST') r = await invoke('install_extension', { database: payload.database, extension: payload.extension });
+    else if (p === '/api/perf/ext/install' && method === 'POST') r = await invoke('install_extension', { database: payload.database, extension: payload.extension, adminUser: payload.adminUser || null, adminPassword: payload.adminPassword || null });
     else if (p === '/api/perf/bloat/table') r = await invoke('measure_table_bloat', { database: u.searchParams.get('db') || '', schema: u.searchParams.get('schema') || '', table: u.searchParams.get('table') || '' });
     else if (p === '/api/perf/bloat/index') r = await invoke('measure_index_bloat', { database: u.searchParams.get('db') || '', schema: u.searchParams.get('schema') || '', indexName: u.searchParams.get('indexName') || '' });
     else if (p === '/api/perf/vacuum' && method === 'POST') r = await invoke('start_vacuum_job', { req: payload });

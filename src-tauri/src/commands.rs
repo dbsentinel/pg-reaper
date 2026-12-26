@@ -399,6 +399,8 @@ pub async fn get_perf(
 pub async fn install_extension(
     database: String,
     extension: String,
+    admin_user: Option<String>,
+    admin_password: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<CmdResponse, String> {
     let sess = match require_session(&state).await {
@@ -406,7 +408,15 @@ pub async fn install_extension(
         Err(r) => return Ok(r),
     };
     let cfg = state.config.read().await.clone();
-    let (status, body) = perf::install_extension(&cfg, &sess.user, &database, &extension).await;
+    let (status, body) = perf::install_extension(
+        &cfg,
+        &sess.user,
+        &database,
+        &extension,
+        admin_user.as_deref(),
+        admin_password.as_deref(),
+    )
+    .await;
     Ok(CmdResponse::status(status, body))
 }
 
