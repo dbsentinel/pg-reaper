@@ -3,6 +3,7 @@ mod commands;
 mod config;
 mod db;
 mod kill;
+mod perf;
 mod secrets;
 mod slot_drop;
 mod snapshot;
@@ -82,6 +83,16 @@ pub fn run() {
             commands::get_wal_probe,
             commands::kill_session,
             commands::drop_replication_slot,
+            commands::get_perf,
+            commands::install_extension,
+            commands::measure_table_bloat,
+            commands::measure_index_bloat,
+            commands::start_vacuum_job,
+            commands::start_create_index_job,
+            commands::get_perf_job,
+            commands::list_perf_jobs,
+            commands::drop_unused_index,
+            commands::test_hypopg_custom,
             commands::get_settings_ui,
             commands::save_instance,
             commands::delete_instance,

@@ -43,6 +43,7 @@ pub enum ConnKind {
     Ro,
     Kill,
     Drop,
+    Write,
 }
 
 fn build_pg_config(
@@ -201,6 +202,87 @@ pub async fn connect_for(
                 &format!("pg_reaper/drop:{}", db.name),
             )
             .await
+        }
+        ConnKind::Write => {
+            let pw = db
+                .ro_password()
+                .ok_or_else(|| format!("senha do usuario aplicacional nao encontrada para '{}' no cofre DPAPI", db.label))?;
+            connect_raw(
+                db,
+                srv,
+                &db.ro_user,
+                &pw,
+                false,
+                srv.kill_timeout_ms,
+                &format!("pg_reaper/perf:{}", db.name),
+            )
+            .await
+        }
+    }
+}
+
+/// Conexao dedicada para jobs de manutencao (VACUUM, CREATE INDEX CONCURRENTLY, REINDEX).
+/// `statement_timeout_ms = 0` desabilita timeout de query para nao abortar operacoes longas.
+pub async fn connect_maint(
+    db: &DatabaseEntry,
+    srv: &ServerConfig,
+    statement_timeout_ms: u64,
+    lock_timeout_ms: u64,
+    app_name: &str,
+) -> Result<Client, String> {
+    let pw = db
+        .ro_password()
+        .ok_or_else(|| format!("senha do usuario aplicacional nao encontrada para '{}' no cofre DPAPI", db.label))?;
+    let mut pg = PgConfig::new();
+    pg.host(&db.host);
+    pg.port(db.port);
+    pg.dbname(&db.database);
+    pg.user(&db.ro_user);
+    pg.password(&pw);
+    pg.application_name(app_name);
+    pg.connect_timeout(Duration::from_secs(srv.connect_timeout_s.max(2)));
+    pg.options(&format!(
+        "-c statement_timeout={statement_timeout_ms} -c lock_timeout={lock_timeout_ms} -c idle_in_transaction_session_timeout=0"
+    ));
+
+    match db.ssl_mode {
+        SslMode::Disable => {
+            let (client, conn) = pg.connect(NoTls).await.map_err(|e| format_pg_err(&e))?;
+            tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            Ok(client)
+        }
+        SslMode::Require => {
+            let tls = make_tls(db.trust_server_cert)?;
+            let (client, conn) = pg.connect(tls).await.map_err(|e| format_pg_err(&e))?;
+            tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            Ok(client)
+        }
+        SslMode::Prefer => {
+            let tls = make_tls(db.trust_server_cert)?;
+            match pg.connect(tls).await {
+                Ok((client, conn)) => {
+                    tokio::spawn(async move {
+                        let _ = conn.await;
+                    });
+                    Ok(client)
+                }
+                Err(tls_err) => {
+                    let msg = tls_err.to_string().to_lowercase();
+                    if msg.contains("tls") || msg.contains("ssl") || msg.contains("handshake") {
+                        let (client, conn) = pg.connect(NoTls).await.map_err(|e| format_pg_err(&e))?;
+                        tokio::spawn(async move {
+                            let _ = conn.await;
+                        });
+                        Ok(client)
+                    } else {
+                        Err(format_pg_err(&tls_err))
+                    }
+                }
+            }
         }
     }
 }

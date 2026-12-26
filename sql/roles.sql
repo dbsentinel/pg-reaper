@@ -1,65 +1,59 @@
--- PG REAPER — roles de least privilege (variante de DUAS roles)
+-- PG REAPER — Role aplicacional unica (PostgreSQL 15, 16, 17, 18, 19 LTS)
+-- Referencia de suporte: https://endoflife.date/postgresql
 --
--- >>> Se voce vai usar a role unica `app_reaper`, use `role-app-reaper.sql` em vez
--- >>> deste arquivo. Este aqui e a variante com privilegio separado, mantida como
--- >>> referencia: dois logins, o do snapshot sem poder matar.
---
--- Rodar UMA VEZ por instancia, conectado como `postgres` (cloudsqlsuperuser).
--- Nao precisa rodar por database: ambos os privilegios sao de cluster.
---
--- Decisao central: duplo caminho de privilegio.
---   reaper_ro     le stats de todo mundo, NAO escreve e NAO mata.
---   reaper_killer SO sinaliza backend, nao le dado nenhum.
--- O snapshot nunca tem permissao de matar; o killer nunca le dado.
+-- Rodar UMA VEZ por instancia/cluster conectado como superuser (ex.: postgres).
+-- Para CREATE EXTENSION de extensoes que exigem privilegio de superuser
+-- (como hypopg em instalacoes self-hosted), instale as extensoes uma vez no
+-- database alvo com o bloco ao final deste arquivo.
 
--- ─────────────────────────── snapshot ───────────────────────────
--- pg_monitor = pg_read_all_stats + pg_read_all_settings + pg_stat_scan_tables.
--- pg_read_all_stats e o que faz pg_stat_activity mostrar a query dos OUTROS usuarios
--- (sem ele, `query` vem em branco e o cockpit fica cego).
--- Tambem libera pg_ls_waldir(), que mede o pg_wal em disco na tela de WAL.
+-- ─────────────────────────── Role unica ───────────────────────────
+CREATE ROLE app_reaper LOGIN PASSWORD 'TROCAR_ESTA_SENHA';
 
-CREATE ROLE reaper_ro LOGIN PASSWORD 'TROCAR_ESTA_SENHA';
-GRANT pg_monitor TO reaper_ro;
+-- Leitura completa de stats/queries de outros usuarios e pg_ls_waldir()
+GRANT pg_monitor TO app_reaper;
 
--- Cinto de seguranca no proprio servidor, independente do que o app faz:
-ALTER ROLE reaper_ro SET default_transaction_read_only = on;
-ALTER ROLE reaper_ro SET statement_timeout = '5s';
-ALTER ROLE reaper_ro SET idle_in_transaction_session_timeout = '15s';
+-- Cancelar / encerrar sessoes de outros usuarios (nao derruba superuser/internos)
+GRANT pg_signal_backend TO app_reaper;
 
+-- Opcional: descomente apenas se quiser habilitar drop de replication slot
+-- ALTER ROLE app_reaper REPLICATION;
 
--- ──────────────────────────── killer ────────────────────────────
--- pg_signal_backend permite pg_cancel_backend/pg_terminate_backend em backends de
--- OUTROS usuarios. O proprio Postgres ja barra superuser e backends de replicacao
--- interna — nao ha como esta role derrubar o cloudsqladmin.
+-- Cinto de seguranca: timeouts padrao (o PG REAPER abre leitura em modo
+-- default_transaction_read_only=on e escrita apenas nas acoes explicitas)
+ALTER ROLE app_reaper SET idle_in_transaction_session_timeout = '15s';
 
-CREATE ROLE reaper_killer LOGIN PASSWORD 'TROCAR_ESTA_SENHA';
-GRANT pg_signal_backend TO reaper_killer;
+-- ───────────────────── Por database alvo ─────────────────────
+-- Conecte no database que sera gerenciado (ex.: \c meu_banco) e execute:
 
-ALTER ROLE reaper_killer SET statement_timeout = '5s';
-ALTER ROLE reaper_killer SET idle_in_transaction_session_timeout = '15s';
+-- Permite criar indices e extensoes trusted (ex.: pg_stat_statements, pgstattuple)
+GRANT CREATE ON SCHEMA public TO app_reaper;
+-- (Substitua "public" por outros schemas que precisem de indices.)
 
+-- PG 17+ (recomendado): permite VACUUM, ANALYZE e REINDEX sem ser owner/superuser
+-- Em PG 15/16, conceda ownership das tabelas (ou role owner via GRANT) se quiser
+-- rodar VACUUM/CREATE INDEX em tabelas pertencentes a outros usuarios.
+-- GRANT pg_maintain TO app_reaper;
 
--- ─────────────────────── pg_stat_statements ───────────────────────
--- Opcional: sem a extensao o painel "Top statements" mostra o aviso e o resto do
--- snapshot continua funcionando.
---   1) flag da instancia: cloudsql.enable_pg_stat_statements = on
---   2) por database que voce quiser observar:
--- CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+-- Se preferir acesso irrestrito em HML/self-hosted (incluindo CREATE EXTENSION
+-- de extensoes nao-trusted como hypopg e VACUUM/INDEX em qualquer schema):
+-- ALTER ROLE app_reaper SUPERUSER;   -- USE COM CAUTELA! Prefira roles acima em PROD.
 
+-- ───────────── Extensoes pre-compiladas (Community) ─────────────
+-- Conectado como superuser em cada database onde quiser o modulo Performance:
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+CREATE EXTENSION IF NOT EXISTS pgstattuple;
+CREATE EXTENSION IF NOT EXISTS hypopg;
 
--- ───────────────────────── verificacao ─────────────────────────
--- Confirme que os grants pegaram:
---
+-- Lembrete: pg_stat_statements exige no postgresql.conf:
+--   shared_preload_libraries = 'pg_stat_statements'
+-- (e reinicio do PostgreSQL se ainda nao estiver carregado).
+
+-- ──────────────────────── Verificacao ────────────────────────
 -- SELECT r.rolname AS role, m.rolname AS herda_de
 -- FROM pg_auth_members am
 -- JOIN pg_roles r ON r.oid = am.member
 -- JOIN pg_roles m ON m.oid = am.roleid
--- WHERE r.rolname IN ('reaper_ro', 'reaper_killer');
+-- WHERE r.rolname = 'app_reaper';
 --
--- Esperado:
---   reaper_ro     | pg_monitor
---   reaper_killer | pg_signal_backend
---
--- E que o snapshot enxerga a query dos outros (conectado como reaper_ro):
--- SELECT count(*) FILTER (WHERE query <> '') AS queries_visiveis, count(*) AS backends
--- FROM pg_stat_activity WHERE backend_type = 'client backend';
+-- SELECT extname, extversion FROM pg_extension
+-- WHERE extname IN ('pg_stat_statements', 'pgstattuple', 'hypopg');

@@ -992,3 +992,107 @@ td.actions .btn { margin-left: 5px; }
   .sf-grid { grid-template-columns: 1fr; }
   .sf-span-2 { grid-column: span 1; }
 }
+
+/* ─────────────── modulo Performance (Indices, Bloat, HypoPG) ─────────────── */
+
+.sf-advanced {
+  border-top: 1px dashed var(--border-soft);
+  padding-top: 8px;
+}
+.sf-advanced > summary {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--fg-faint);
+}
+.sf-advanced > summary:hover { color: var(--color-cyan-300); }
+
+.ext-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+.ext-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ext-card.ok { border-color: rgba(16, 185, 129, 0.35); }
+.ext-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-family: var(--mono); font-size: 12px; color: #f8fafc; }
+.ext-desc { font-size: 11.5px; color: var(--fg-dim); line-height: 1.45; }
+.ext-foot { margin-top: auto; padding-top: 4px; display: flex; justify-content: flex-end; }
+
+.perf-jobs {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border-soft);
+  background: rgba(9, 18, 36, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.job-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 6px 10px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+}
+.job-row .spacer { flex: 1; }
+
+.sug-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warn);
+  border-radius: 0 12px 12px 0;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sug-card.lv-ok { border-left-color: var(--ok); }
+.sug-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sug-head .spacer { flex: 1; }
+.sug-table { font-family: var(--display); font-weight: 800; font-size: 15px; color: #fff; }
+.sug-cols { font-family: var(--mono); font-size: 12.5px; color: var(--color-amber-300); margin-left: 6px; }
+.sug-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--mono); font-size: 11px; color: var(--fg-dim); }
+.sug-meta b { color: #f8fafc; }
+.sug-query { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #040811; border: 1px solid var(--border-soft); border-radius: 8px; padding: 8px 10px; }
+.sug-query code { flex: 1; font-family: var(--mono); font-size: 11px; color: #cbd5e1; word-break: break-word; min-width: 240px; }
+.sug-plan { font-family: var(--mono); font-size: 11px; color: var(--color-cyan-300); }
+.sug-plan span { color: var(--color-gold); font-weight: 700; margin: 0 4px; }
+.sug-dedup { font-size: 11.5px; color: #6ee7b7; }
+.sug-existing { font-size: 11px; color: var(--fg-dim); }
+.sug-existing summary { cursor: pointer; color: var(--color-sky-400); }
+.sug-existing ul { margin: 6px 0 0; padding-left: 18px; }
+.sug-existing code { font-family: var(--mono); font-size: 10.5px; color: #cbd5e1; }
+.sug-ddl {
+  margin: 0;
+  padding: 10px 12px;
+  background: #040811;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--color-amber-300);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bloat-result { font-family: var(--mono); font-size: 10.5px; color: var(--color-cyan-300); margin-top: 3px; }
+.hypo-box { margin-top: 12px; border-top: 1px dashed var(--border-soft); padding-top: 10px; }
+.hypo-box > summary { cursor: pointer; font-family: var(--mono); font-size: 11.5px; color: var(--color-sky-400); font-weight: 600; }
+.hypo-form { margin-top: 10px; padding: 12px; background: rgba(9, 18, 36, 0.65); border: 1px solid var(--border); border-radius: 10px; }
+.hypo-form textarea {
+  width: 100%; background: var(--color-slate-900); border: 1px solid var(--color-border-strong);
+  color: #f8fafc; border-radius: 8px; padding: 8px 10px; font-family: var(--mono); font-size: 11.5px; resize: vertical;
+}
+.hypo-out { font-family: var(--mono); font-size: 11.5px; color: var(--fg-dim); }

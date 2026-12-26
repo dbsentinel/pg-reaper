@@ -272,6 +272,10 @@ pub struct DatabaseEntry {
     pub drop_user: String,
     #[serde(default)]
     pub drop_secret_key: String,
+
+    // Modulo Performance (indices, VACUUM, extensoes) — usa o usuario aplicacional unico
+    #[serde(default = "default_true")]
+    pub perf_enabled: bool,
 }
 
 fn default_env() -> String { "prod".to_string() }

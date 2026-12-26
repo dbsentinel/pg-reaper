@@ -41,6 +41,7 @@
     $id('inst-ro-user').value = '';
     $id('inst-ro-pass').value = '';
     $id('inst-ro-pass').placeholder = 'obrigatória para nova instância';
+    if ($id('inst-perf-en')) $id('inst-perf-en').checked = true;
     $id('inst-kill-en').checked = false;
     $id('inst-kill-user').value = '';
     $id('inst-kill-pass').value = '';
@@ -68,6 +69,7 @@
     $id('inst-ro-user').value = inst.roUser || '';
     $id('inst-ro-pass').value = '';
     $id('inst-ro-pass').placeholder = inst.hasRoPassword ? 'salva no DPAPI — vazio mantém' : 'informe a senha';
+    if ($id('inst-perf-en')) $id('inst-perf-en').checked = inst.perfEnabled !== false;
     $id('inst-kill-en').checked = !!inst.killEnabled;
     $id('inst-kill-user').value = inst.killUser || '';
     $id('inst-kill-pass').value = '';
@@ -92,6 +94,7 @@
       trustServerCert: $id('inst-trust-cert').checked,
       roUser: $id('inst-ro-user').value.trim(),
       roPassword: $id('inst-ro-pass').value || null,
+      perfEnabled: $id('inst-perf-en') ? $id('inst-perf-en').checked : true,
       killEnabled: $id('inst-kill-en').checked,
       killUser: $id('inst-kill-user').value.trim() || null,
       killPassword: $id('inst-kill-pass').value || null,

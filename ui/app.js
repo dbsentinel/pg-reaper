@@ -10,6 +10,7 @@ const S = {
   session: null,       // { authenticated, user, authTarget }
   snapshot: null,
   wal: null,
+  perf: null,
   maint: null,
   view: 'triage',
   /** ambiente ativo: 'prod' | 'hml'. Com 11 instancias, filtra a barra antes das pilulas. */
@@ -20,8 +21,8 @@ const S = {
   autoTimer: null,
   probes: {},          // dbName -> { id, job, timer }
   /** Relogio por tela: cada uma e coletada separado agora, entao staleness e por tela. */
-  stamps: { triage: null, wal: null, maint: null },
-  scopes: { triage: null, wal: null, maint: null },
+  stamps: { triage: null, wal: null, perf: null, maint: null },
+  scopes: { triage: null, wal: null, perf: null, maint: null },
   openPanels: new Set() // lembra quais <details> ficaram abertos entre refreshes
 };
 
@@ -114,6 +115,16 @@ async function tauriApi(path, opts) {
     else if (p.startsWith('/api/wal/probe/')) r = await invoke('get_wal_probe', { id: p.slice('/api/wal/probe/'.length) });
     else if (p === '/api/kill' && method === 'POST') r = await invoke('kill_session', { req: payload });
     else if (p === '/api/wal/slot/drop' && method === 'POST') r = await invoke('drop_replication_slot', { req: payload });
+    else if (p === '/api/perf') r = await invoke('get_perf', { db: u.searchParams.get('db') || null });
+    else if (p === '/api/perf/ext/install' && method === 'POST') r = await invoke('install_extension', { database: payload.database, extension: payload.extension });
+    else if (p === '/api/perf/bloat/table') r = await invoke('measure_table_bloat', { database: u.searchParams.get('db') || '', schema: u.searchParams.get('schema') || '', table: u.searchParams.get('table') || '' });
+    else if (p === '/api/perf/bloat/index') r = await invoke('measure_index_bloat', { database: u.searchParams.get('db') || '', schema: u.searchParams.get('schema') || '', indexName: u.searchParams.get('indexName') || '' });
+    else if (p === '/api/perf/vacuum' && method === 'POST') r = await invoke('start_vacuum_job', { req: payload });
+    else if (p === '/api/perf/index/create' && method === 'POST') r = await invoke('start_create_index_job', { req: payload });
+    else if (p === '/api/perf/index/drop' && method === 'POST') r = await invoke('drop_unused_index', { req: payload });
+    else if (p === '/api/perf/hypopg/test' && method === 'POST') r = await invoke('test_hypopg_custom', { req: payload });
+    else if (p === '/api/perf/jobs') r = await invoke('list_perf_jobs', { database: u.searchParams.get('db') || '' });
+    else if (p.startsWith('/api/perf/job/')) r = await invoke('get_perf_job', { id: p.slice('/api/perf/job/'.length) });
     else return { ok: false, status: 404, body: { error: 'rota nao suportada no modo desktop: ' + p } };
   } catch (err) {
     return { ok: false, status: 500, body: { error: String(err), message: String(err) } };
@@ -441,12 +452,13 @@ async function start(preferredDb = null) {
   store.set('env', S.env);
   store.set('selected', S.selected);
 
-  S.view = ['triage', 'wal'].includes(store.get('view', '')) ? store.get('view') : 'triage';
+  S.view = ['triage', 'wal', 'perf'].includes(store.get('view', '')) ? store.get('view') : 'triage';
   applyView();
   renderFleet();
 
   checkHealth();
   await loadAll(true);
+  if (S.view === 'perf') refreshDb(S.selected);
 }
 window.start = start;
 
@@ -507,17 +519,10 @@ function applyView() {
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.view === S.view));
   $('#view-triage').hidden = S.view !== 'triage';
   $('#view-wal').hidden = S.view !== 'wal';
+  $('#view-perf').hidden = S.view !== 'perf';
   $('#view-maint').hidden = S.view !== 'maint';
 }
 
-/**
- * Trocar de aba nao consulta banco — Triagem e WAL ja vieram juntas no boot.
- *
- * Manutencao e a excecao e fica FORA do boot de proposito: ela fala com a Cloud SQL
- * Admin API e com o Airflow pela internet, e pagar 22 chamadas HTTP na abertura
- * atrasaria a tela que o plantao realmente abre primeiro. Carrega na primeira visita
- * e depois se comporta como as outras.
- */
 function switchView(view) {
   S.view = view;
   store.set('view', view);
@@ -525,12 +530,18 @@ function switchView(view) {
   renderStamp();
   render();
   if (view === 'maint' && !S.maint) refreshFleet();
+  if (view === 'perf' && S.selected && !((S.perf?.databases || []).some(d => d.name === S.selected))) {
+    refreshDb(S.selected);
+  }
 }
 
 function selectDb(name) {
   S.selected = name;
   store.set('selected', name);
   render();
+  if (S.view === 'perf' && !((S.perf?.databases || []).some(d => d.name === name))) {
+    refreshDb(name);
+  }
 }
 window.selectDb = selectDb;
 
@@ -609,8 +620,8 @@ window.refreshDb = refreshDb;
  * Busca uma tela e faz merge por nome. Escopado, so a instancia pedida e substituida —
  * o resto do que ja estava carregado continua valendo.
  */
-const VIEW_API = { triage: '/api/snapshot', wal: '/api/wal', maint: '/api/maintenance' };
-const VIEW_KEY = { triage: 'snapshot', wal: 'wal', maint: 'maint' };
+const VIEW_API = { triage: '/api/snapshot', wal: '/api/wal', perf: '/api/perf', maint: '/api/maintenance' };
+const VIEW_KEY = { triage: 'snapshot', wal: 'wal', perf: 'perf', maint: 'maint' };
 
 async function fetchView(view, only) {
   const path = VIEW_API[view] + (only ? '?db=' + encodeURIComponent(only) : '');
@@ -644,7 +655,7 @@ function setBusy(on) {
   b.textContent = on ? 'coletando…' : 'Atualizar';
 }
 
-const VIEW_NAME = { triage: 'triagem', wal: 'wal', maint: 'manut' };
+const VIEW_NAME = { triage: 'triagem', wal: 'wal', perf: 'perf', maint: 'manut' };
 
 /** Um relogio por tela: a ativa em destaque, as outras apagadas — staleness visivel. */
 function renderStamp() {
@@ -699,6 +710,7 @@ function renderFleet() {
 
   const snapBy = new Map((S.snapshot?.databases || []).map(d => [d.name, d]));
   const walBy = new Map((S.wal?.databases || []).map(d => [d.name, d]));
+  const perfBy = new Map((S.perf?.databases || []).map(d => [d.name, d]));
   // Manutencao nao vem no boot (ver switchView): ate a primeira visita este mapa
   // fica vazio e a pilula simplesmente nao mostra o terceiro selo.
   const maintBy = new Map((S.maint?.databases || []).map(d => [d.name, d]));
@@ -715,11 +727,12 @@ function renderFleet() {
   const dbs = all.filter(d => d.env === S.env);
 
   const pills = dbs.map(db => {
-    const s = snapBy.get(db.name), w = walBy.get(db.name), m = maintBy.get(db.name);
+    const s = snapBy.get(db.name), w = walBy.get(db.name), pf = perfBy.get(db.name), m = maintBy.get(db.name);
     const sLevel = s?.error ? 'unknown' : (s?.verdict?.level ?? 'unknown');
     const wLevel = w?.error ? 'unknown' : (w?.verdict?.level ?? 'unknown');
+    const pfLevel = pf?.error ? 'unknown' : (pf?.verdict?.level ?? null);
     const mLevel = m?.verdict?.level ?? null;
-    const level = worstOf(sLevel, wLevel, mLevel);
+    const level = worstOf(sLevel, wLevel, pfLevel, mLevel);
 
     const conn = s?.summary ? `${fmtNum(s.summary.total)}/${fmtNum(s.summary.maxConn)}` : '—';
     const retained = w?.totals ? fmtBytes(w.totals.maxRetainedBytes) : '—';
@@ -731,6 +744,7 @@ function renderFleet() {
         <span class="sub">
           <span class="mini ${sLevel}">${esc(s?.verdict?.box ?? '—')}</span>
           <span class="mini ${wLevel}">WAL ${esc(wLevel === 'ok' ? 'ok' : wLevel)}</span>
+          ${pfLevel ? `<span class="mini ${pfLevel}">PRF ${esc(pfLevel === 'ok' ? 'ok' : (pf?.verdict?.boxLabel || pfLevel))}</span>` : ''}
           ${mLevel ? `<span class="mini ${mLevel}" title="manutencao: ${esc(m?.verdict?.box || '')}">MNT ${esc(mLevel === 'ok' ? 'ok' : mLevel)}</span>` : ''}
         </span>
       </span>
@@ -746,8 +760,8 @@ const visible = list => (list || []).filter(d => d.name === S.selected);
 
 // ───────────────────────── render das telas ─────────────────────────
 
-const VIEW_GRID = { triage: '#triage-grid', wal: '#wal-grid', maint: '#maint-grid' };
-const VIEW_CARD = { triage: cardTriage, wal: cardWal, maint: cardMaint };
+const VIEW_GRID = { triage: '#triage-grid', wal: '#wal-grid', perf: '#perf-grid', maint: '#maint-grid' };
+const VIEW_CARD = { triage: cardTriage, wal: cardWal, perf: d => (typeof window.cardPerf === 'function' ? window.cardPerf(d) : ''), maint: cardMaint };
 
 function render() {
   renderFleet();

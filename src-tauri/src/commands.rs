@@ -11,6 +11,7 @@ use crate::auth::{self, AuthStore, Session};
 use crate::config::{AppConfig, DatabaseEntry, SslMode};
 use crate::db::{self, get_i64, get_str, ConnKind};
 use crate::kill::{self, KillRequest};
+use crate::perf::{self, CreateIndexRequest, DropIndexRequest, HypopgTestRequest, PerfJobManager, VacuumRequest};
 use crate::secrets;
 use crate::slot_drop::{self, DropSlotRequest};
 use crate::snapshot;
@@ -21,6 +22,7 @@ pub struct AppState {
     pub config: RwLock<AppConfig>,
     pub auth: RwLock<AuthStore>,
     pub probes: Arc<ProbeManager>,
+    pub perf_jobs: Arc<PerfJobManager>,
 }
 
 impl AppState {
@@ -29,6 +31,7 @@ impl AppState {
             config: RwLock::new(AppConfig::load()),
             auth: RwLock::new(AuthStore::default()),
             probes: Arc::new(ProbeManager::default()),
+            perf_jobs: Arc::new(PerfJobManager::default()),
         }
     }
 }
@@ -163,6 +166,7 @@ pub async fn get_config(state: State<'_, AppState>) -> Result<CmdResponse, Strin
                 "env": d.env,
                 "killEnabled": d.kill_enabled,
                 "dropEnabled": d.drop_enabled,
+                "perfEnabled": d.perf_enabled,
                 "airflowDags": [],
             })
         })
@@ -376,6 +380,151 @@ pub async fn drop_replication_slot(
     Ok(CmdResponse::status(res.http_status, res))
 }
 
+// ───────────────────── Modulo Performance (Indices, Bloat, VACUUM, Extensoes) ─────────────────────
+
+#[tauri::command]
+pub async fn get_perf(
+    db: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<CmdResponse, String> {
+    if let Err(r) = require_session(&state).await {
+        return Ok(r);
+    }
+    let cfg = state.config.read().await.clone();
+    let res = perf::run_perf(&cfg, db).await;
+    Ok(CmdResponse::ok(res))
+}
+
+#[tauri::command]
+pub async fn install_extension(
+    database: String,
+    extension: String,
+    state: State<'_, AppState>,
+) -> Result<CmdResponse, String> {
+    let sess = match require_session(&state).await {
+        Ok(s) => s,
+        Err(r) => return Ok(r),
+    };
+    let cfg = state.config.read().await.clone();
+    let (status, body) = perf::install_extension(&cfg, &sess.user, &database, &extension).await;
+    Ok(CmdResponse::status(status, body))
+}
+
+#[tauri::command]
+pub async fn measure_table_bloat(
+    database: String,
+    schema: String,
+    table: String,
+    state: State<'_, AppState>,
+) -> Result<CmdResponse, String> {
+    if let Err(r) = require_session(&state).await {
+        return Ok(r);
+    }
+    let cfg = state.config.read().await.clone();
+    let (status, body) = perf::measure_table_bloat(&cfg, &database, &schema, &table).await;
+    Ok(CmdResponse::status(status, body))
+}
+
+#[tauri::command]
+pub async fn measure_index_bloat(
+    database: String,
+    schema: String,
+    index_name: String,
+    state: State<'_, AppState>,
+) -> Result<CmdResponse, String> {
+    if let Err(r) = require_session(&state).await {
+        return Ok(r);
+    }
+    let cfg = state.config.read().await.clone();
+    let (status, body) = perf::measure_index_bloat(&cfg, &database, &schema, &index_name).await;
+    Ok(CmdResponse::status(status, body))
+}
+
+#[tauri::command]
+pub async fn start_vacuum_job(
+    req: VacuumRequest,
+    state: State<'_, AppState>,
+) -> Result<CmdResponse, String> {
+    let sess = match require_session(&state).await {
+        Ok(s) => s,
+        Err(r) => return Ok(r),
+    };
+    let cfg = state.config.read().await.clone();
+    match state.perf_jobs.start_vacuum(cfg, sess.user, req).await {
+        Ok(job) => Ok(CmdResponse::status(202, job)),
+        Err((status, msg)) => Ok(CmdResponse::status(status, json!({ "ok": false, "error": msg }))),
+    }
+}
+
+#[tauri::command]
+pub async fn start_create_index_job(
+    req: CreateIndexRequest,
+    state: State<'_, AppState>,
+) -> Result<CmdResponse, String> {
+    let sess = match require_session(&state).await {
+        Ok(s) => s,
+        Err(r) => return Ok(r),
+    };
+    let cfg = state.config.read().await.clone();
+    match state.perf_jobs.start_create_index(cfg, sess.user, req).await {
+        Ok(job) => Ok(CmdResponse::status(202, job)),
+        Err((status, msg)) => Ok(CmdResponse::status(status, json!({ "ok": false, "error": msg }))),
+    }
+}
+
+#[tauri::command]
+pub async fn get_perf_job(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<CmdResponse, String> {
+    if let Err(r) = require_session(&state).await {
+        return Ok(r);
+    }
+    match state.perf_jobs.get(&id).await {
+        Some(job) => Ok(CmdResponse::ok(job)),
+        None => Ok(CmdResponse::status(404, json!({ "error": "job nao encontrado." }))),
+    }
+}
+
+#[tauri::command]
+pub async fn list_perf_jobs(
+    database: String,
+    state: State<'_, AppState>,
+) -> Result<CmdResponse, String> {
+    if let Err(r) = require_session(&state).await {
+        return Ok(r);
+    }
+    let jobs = state.perf_jobs.list_for_db(&database).await;
+    Ok(CmdResponse::ok(json!({ "jobs": jobs })))
+}
+
+#[tauri::command]
+pub async fn drop_unused_index(
+    req: DropIndexRequest,
+    state: State<'_, AppState>,
+) -> Result<CmdResponse, String> {
+    let sess = match require_session(&state).await {
+        Ok(s) => s,
+        Err(r) => return Ok(r),
+    };
+    let cfg = state.config.read().await.clone();
+    let (status, body) = perf::drop_unused_index(&cfg, &sess.user, req).await;
+    Ok(CmdResponse::status(status, body))
+}
+
+#[tauri::command]
+pub async fn test_hypopg_custom(
+    req: HypopgTestRequest,
+    state: State<'_, AppState>,
+) -> Result<CmdResponse, String> {
+    if let Err(r) = require_session(&state).await {
+        return Ok(r);
+    }
+    let cfg = state.config.read().await.clone();
+    let (status, body) = perf::test_hypopg_custom(&cfg, req).await;
+    Ok(CmdResponse::status(status, body))
+}
+
 // ───────────────────── Configuracao visual (zero YAML, zero CMD) ─────────────────────
 
 #[derive(Debug, Deserialize)]
@@ -397,6 +546,12 @@ pub struct InstanceInput {
     pub drop_enabled: bool,
     pub drop_user: Option<String>,
     pub drop_password: Option<String>,
+    #[serde(default = "default_true_flag")]
+    pub perf_enabled: bool,
+}
+
+fn default_true_flag() -> bool {
+    true
 }
 
 #[tauri::command]
@@ -424,6 +579,7 @@ pub async fn get_settings_ui(state: State<'_, AppState>) -> Result<Value, String
                 "dropEnabled": d.drop_enabled,
                 "dropUser": d.drop_user,
                 "hasDropPassword": !d.drop_secret_key.is_empty() && secrets::get(&d.drop_secret_key).is_some(),
+                "perfEnabled": d.perf_enabled,
             })
         })
         .collect();
@@ -496,6 +652,7 @@ pub async fn save_instance(
         drop_enabled: input.drop_enabled,
         drop_user: input.drop_user.unwrap_or_default().trim().to_string(),
         drop_secret_key: drop_key,
+        perf_enabled: input.perf_enabled,
     };
 
     if let Some(pos) = cfg.databases.iter().position(|d| d.name.eq_ignore_ascii_case(&slug)) {
@@ -575,6 +732,7 @@ pub async fn test_instance_connection(
         drop_enabled: false,
         drop_user: String::new(),
         drop_secret_key: String::new(),
+        perf_enabled: false,
     };
 
     let sw = Instant::now();

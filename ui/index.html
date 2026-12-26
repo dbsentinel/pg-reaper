@@ -58,6 +58,7 @@
   <nav class="tabs">
     <button class="tab active" data-view="triage">Triagem</button>
     <button class="tab" data-view="wal">WAL</button>
+    <button class="tab" data-view="perf">Performance</button>
   </nav>
 
   <div class="spacer"></div>
@@ -99,6 +100,11 @@
 <main id="view-wal" hidden>
   <div id="wal-banners"></div>
   <div class="grid" id="wal-grid"></div>
+</main>
+
+<main id="view-perf" hidden>
+  <div id="perf-banners"></div>
+  <div class="grid" id="perf-grid"></div>
 </main>
 
 <!-- Manutencao: backup (Cloud SQL Admin API) + rotina agendada (Airflow) + o que roda
@@ -228,20 +234,24 @@
           </div>
         </div>
 
-        <div class="sf-divider">Credencial read-only (Triagem &amp; WAL)</div>
+        <div class="sf-divider">Usuário aplicacional único (Triagem, WAL, Performance &amp; Remediação)</div>
         <div class="sf-grid">
           <div class="sf-field">
-            <label for="inst-ro-user">Usuário RO</label>
+            <label for="inst-ro-user">Usuário</label>
             <input id="inst-ro-user" type="text" placeholder="app_reaper" required>
           </div>
           <div class="sf-field sf-span-2">
-            <label for="inst-ro-pass">Senha RO (salva cifrada no Windows DPAPI)</label>
+            <label for="inst-ro-pass">Senha (salva cifrada no Windows DPAPI)</label>
             <input id="inst-ro-pass" type="password" placeholder="deixe em branco para manter a atual">
           </div>
         </div>
 
-        <div class="sf-divider">Ações de remediação (opcional)</div>
+        <div class="sf-divider">Permissões habilitadas</div>
         <div class="sf-toggles">
+          <label class="settings-check">
+            <input type="checkbox" id="inst-perf-en" checked>
+            <span>Permitir Performance &amp; manutenção (índices, VACUUM, extensões)</span>
+          </label>
           <label class="settings-check">
             <input type="checkbox" id="inst-kill-en">
             <span>Permitir cancelar/encerrar sessões (pg_signal_backend)</span>
@@ -251,26 +261,29 @@
             <span>Permitir drop de replication slot (REPLICATION)</span>
           </label>
         </div>
-        <div class="sf-grid" id="sf-kill-creds" hidden>
-          <div class="sf-field">
-            <label for="inst-kill-user">Usuário Kill (opcional, padrão = RO)</label>
-            <input id="inst-kill-user" type="text" placeholder="reaper_killer">
+        <details class="sf-advanced">
+          <summary>Avançado: usar credenciais separadas para Kill/Drop (opcional)</summary>
+          <div class="sf-grid" id="sf-kill-creds" hidden style="margin-top:8px">
+            <div class="sf-field">
+              <label for="inst-kill-user">Usuário Kill (padrão = usuário único)</label>
+              <input id="inst-kill-user" type="text" placeholder="opcional">
+            </div>
+            <div class="sf-field sf-span-2">
+              <label for="inst-kill-pass">Senha Kill (opcional)</label>
+              <input id="inst-kill-pass" type="password" placeholder="deixe em branco para usar a senha principal">
+            </div>
           </div>
-          <div class="sf-field sf-span-2">
-            <label for="inst-kill-pass">Senha Kill (opcional)</label>
-            <input id="inst-kill-pass" type="password" placeholder="deixe em branco para usar RO/atual">
+          <div class="sf-grid" id="sf-drop-creds" hidden style="margin-top:8px">
+            <div class="sf-field">
+              <label for="inst-drop-user">Usuário Drop (padrão = Kill/único)</label>
+              <input id="inst-drop-user" type="text" placeholder="opcional">
+            </div>
+            <div class="sf-field sf-span-2">
+              <label for="inst-drop-pass">Senha Drop (opcional)</label>
+              <input id="inst-drop-pass" type="password" placeholder="deixe em branco para usar a senha principal">
+            </div>
           </div>
-        </div>
-        <div class="sf-grid" id="sf-drop-creds" hidden>
-          <div class="sf-field">
-            <label for="inst-drop-user">Usuário Drop (opcional, padrão = Kill/RO)</label>
-            <input id="inst-drop-user" type="text" placeholder="reaper_drop">
-          </div>
-          <div class="sf-field sf-span-2">
-            <label for="inst-drop-pass">Senha Drop (opcional)</label>
-            <input id="inst-drop-pass" type="password" placeholder="deixe em branco para usar Kill/RO/atual">
-          </div>
-        </div>
+        </details>
 
         <div class="sf-msg" id="inst-msg" hidden></div>
 
@@ -289,6 +302,7 @@
 <div id="toasts"></div>
 
 <script src="app.js"></script>
+<script src="perf.js"></script>
 <script src="settings.js"></script>
 </body>
 </html>
