@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PG REAPER · DB Sentinel</title>
+
+  <!-- Tipografia DB Sentinel: Plus Jakarta Sans (UI/headings) + JetBrains Mono (dados tecnicos).
+       Se a rede bloquear o Google Fonts, o app.css cai para system-ui/ui-monospace sem quebrar. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+
+  <link rel="stylesheet" href="app.css">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='sg' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%2314213d'/%3E%3Cstop offset='1' stop-color='%23070c18'/%3E%3C/linearGradient%3E%3ClinearGradient id='gg' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23FFE259'/%3E%3Cstop offset='0.5' stop-color='%23FFA751'/%3E%3Cstop offset='1' stop-color='%23E58A18'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M32 4L8 14v18c0 14.5 10.2 25.6 24 28 13.8-2.4 24-13.5 24-28V14L32 4z' fill='url(%23sg)' stroke='url(%23gg)' stroke-width='3'/%3E%3Cellipse cx='32' cy='23' rx='12' ry='4.5' fill='none' stroke='url(%23gg)' stroke-width='2.6'/%3E%3Cpath d='M20 23v10c0 2.5 5.4 4.5 12 4.5s12-2 12-4.5V23' fill='none' stroke='url(%23gg)' stroke-width='2.6'/%3E%3Cpath d='M20 33v9c0 2.5 5.4 4.5 12 4.5s12-2 12-4.5v-9' fill='none' stroke='url(%23gg)' stroke-width='2.6'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <a href="https://dbsentinel.net.br/" target="_blank" rel="noopener" aria-label="DB Sentinel" class="brand-logo-link">
+      <svg id="dbsentinel-logo-header" aria-label="DB Sentinel · PG REAPER" role="img" width="38" height="38" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="dbs-shield-bg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#14213d"/>
+            <stop offset="100%" stop-color="#070c18"/>
+          </linearGradient>
+          <linearGradient id="dbs-gold-grad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#FFE259"/>
+            <stop offset="50%" stop-color="#f5a623"/>
+            <stop offset="100%" stop-color="#d97706"/>
+          </linearGradient>
+          <filter id="dbs-glow" x="-25%" y="-25%" width="150%" height="150%">
+            <feGaussianBlur stdDeviation="2.2" result="blur"/>
+            <feMerge>
+              <feMergeNode in="blur"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+        </defs>
+        <path d="M32 4L9 13.5v17.8c0 14.2 9.8 25.4 23 28.2 13.2-2.8 23-14 23-28.2V13.5L32 4z"
+              fill="url(#dbs-shield-bg)" stroke="url(#dbs-gold-grad)" stroke-width="2.6" filter="url(#dbs-glow)"/>
+        <path d="M32 9.5L14.5 16.8v14.5c0 10.7 7.1 19.3 17.5 22 10.4-2.7 17.5-11.3 17.5-22V16.8L32 9.5z"
+              fill="none" stroke="rgba(0,210,255,0.28)" stroke-width="1.2"/>
+        <ellipse cx="32" cy="23.5" rx="11.5" ry="4.2" fill="none" stroke="url(#dbs-gold-grad)" stroke-width="2.4"/>
+        <path d="M20.5 23.5v9c0 2.3 5.1 4.2 11.5 4.2s11.5-1.9 11.5-4.2v-9" fill="none" stroke="url(#dbs-gold-grad)" stroke-width="2.4"/>
+        <path d="M20.5 32.5v8.5c0 2.3 5.1 4.2 11.5 4.2s11.5-1.9 11.5-4.2v-8.5" fill="none" stroke="url(#dbs-gold-grad)" stroke-width="2.4"/>
+      </svg>
+    </a>
+    <span class="divider"></span>
+    <span class="brand-text">
+      <span class="app">PG <em>REAPER</em></span>
+      <span class="brand-sub">DB Sentinel · Postgres Triage</span>
+    </span>
+    <span class="tag">DBA</span>
+  </div>
+
+  <nav class="tabs">
+    <button class="tab active" data-view="triage">Triagem</button>
+    <button class="tab" data-view="wal">WAL</button>
+  </nav>
+
+  <div class="spacer"></div>
+
+  <span class="stamp" id="health" title="conectividade com os bancos">
+    <span class="health-dot" id="health-dot"></span> <span id="health-text">verificando…</span>
+  </span>
+
+  <span class="stamp" id="stamp">—</span>
+
+  <div class="autorefresh">
+    <label for="auto">auto</label>
+    <select id="auto">
+      <option value="0" selected>off</option>
+      <option value="10">10s</option>
+      <option value="30">30s</option>
+      <option value="60">60s</option>
+    </select>
+  </div>
+
+  <span class="whoami" id="whoami" hidden>
+    <span class="who-user" id="who-user"></span>
+    <button class="btn tiny" id="logout" title="encerrar sessao" hidden>sair</button>
+  </span>
+
+  <button class="btn" id="btn-settings" title="Gerenciar instâncias PostgreSQL">Instâncias</button>
+  <button class="btn primary" id="refresh">Atualizar</button>
+</header>
+
+<!-- Seletor de instancia. Com um card por vez, esta barra E a visao de frota:
+     cada pilula mostra a severidade da Triagem e do WAL ao mesmo tempo. -->
+<div class="fleet" id="fleet"></div>
+
+<main id="view-triage">
+  <div id="triage-banners"></div>
+  <div class="grid" id="triage-grid"></div>
+</main>
+
+<main id="view-wal" hidden>
+  <div id="wal-banners"></div>
+  <div class="grid" id="wal-grid"></div>
+</main>
+
+<!-- Manutencao: backup (Cloud SQL Admin API) + rotina agendada (Airflow) + o que roda
+     agora dentro do banco. As duas primeiras fontes NAO dependem da VPN. -->
+<main id="view-maint" hidden>
+  <div id="maint-banners"></div>
+  <div class="grid" id="maint-grid"></div>
+</main>
+
+<!-- Tela de login. Fica sobre tudo enquanto nao houver sessao valida.
+     A autenticacao e delegada ao Postgres: usuario e senha DO BANCO. -->
+<div class="login-scrim" id="login-scrim" hidden>
+  <form class="login-card" id="login-form" autocomplete="off">
+    <div class="login-brand-wrap">
+      <div class="login-brand" id="login-brand"></div>
+      <div class="login-brand-copy">
+        <span class="login-wordmark">PG <em>REAPER</em></span>
+        <span class="login-tagline">by DB Sentinel · Database expertise on demand</span>
+      </div>
+    </div>
+    <h1 class="login-title">Acesso restrito</h1>
+
+    <label for="login-user">usuario</label>
+    <input id="login-user" name="user" type="text" autocapitalize="off" spellcheck="false" required>
+
+    <label for="login-pass">senha</label>
+    <input id="login-pass" name="password" type="password" required>
+
+    <div class="login-msg" id="login-msg" hidden></div>
+
+    <button class="btn primary login-btn" id="login-btn" type="submit">Entrar</button>
+
+    <p class="login-foot">
+      A senha nao e armazenada nem registrada. Toda acao destrutiva fica na auditoria
+      com o seu usuario.
+    </p>
+  </form>
+</div>
+
+<!-- Visor da query completa. Caminho garantido para levar o SQL embora: o texto ja
+     vem selecionado, entao Ctrl+C funciona sem depender de permissao de clipboard. -->
+<div class="qv-scrim" id="qv" hidden onclick="if(event.target===this)hideQuery()">
+  <div class="qv-card">
+    <div class="qv-head">
+      <span class="qv-title" id="qv-title"></span>
+      <span class="qv-size" id="qv-size"></span>
+      <span class="spacer"></span>
+      <button class="btn tiny" onclick="copyFromViewer(this)">copiar</button>
+      <button class="btn tiny" onclick="hideQuery()">fechar</button>
+    </div>
+    <pre class="qv-meta" id="qv-meta"></pre>
+    <textarea class="qv-text" id="qv-text" readonly spellcheck="false"></textarea>
+  </div>
+</div>
+
+<!-- Configuracao visual de instancias PostgreSQL (zero YAML, zero CMD, senhas no cofre DPAPI). -->
+<div class="qv-scrim" id="settings-scrim" hidden onclick="if(event.target===this)hideSettings()">
+  <div class="qv-card settings-card">
+    <div class="qv-head">
+      <span class="qv-title">Instâncias PostgreSQL · Cofre DPAPI</span>
+      <span class="qv-size" id="settings-datadir"></span>
+      <span class="spacer"></span>
+      <button class="btn tiny" onclick="resetInstanceForm()">+ Nova</button>
+      <button class="btn tiny" onclick="hideSettings()">fechar</button>
+    </div>
+    <div class="settings-body">
+      <div class="settings-list">
+        <div class="settings-section-title">Instâncias configuradas</div>
+        <div id="settings-instances"></div>
+        <div class="settings-auth">
+          <div class="settings-section-title" style="margin-top:16px">Autenticação</div>
+          <label class="settings-check">
+            <input type="checkbox" id="cfg-require-login">
+            <span>Exigir login do Postgres ao abrir (auditoria nominal)</span>
+          </label>
+          <div class="settings-row">
+            <label for="cfg-auth-db">Instância de login</label>
+            <select id="cfg-auth-db"></select>
+          </div>
+          <button class="btn tiny" id="btn-save-auth" type="button">Salvar opção de login</button>
+        </div>
+      </div>
+
+      <form class="settings-form" id="instance-form" autocomplete="off">
+        <div class="settings-section-title" id="inst-form-title">Adicionar instância</div>
+        <div class="sf-grid">
+          <div class="sf-field">
+            <label for="inst-name">Identificador (slug)</label>
+            <input id="inst-name" type="text" placeholder="ex.: prod-core" required>
+          </div>
+          <div class="sf-field">
+            <label for="inst-label">Nome exibido</label>
+            <input id="inst-label" type="text" placeholder="ex.: Prod Core">
+          </div>
+          <div class="sf-field">
+            <label for="inst-env">Ambiente</label>
+            <select id="inst-env">
+              <option value="prod">PROD</option>
+              <option value="hml">HML</option>
+            </select>
+          </div>
+          <div class="sf-field sf-span-2">
+            <label for="inst-host">Host</label>
+            <input id="inst-host" type="text" placeholder="db.exemplo.internal ou 127.0.0.1" required>
+          </div>
+          <div class="sf-field">
+            <label for="inst-port">Porta</label>
+            <input id="inst-port" type="number" value="5432" min="1" max="65535">
+          </div>
+          <div class="sf-field">
+            <label for="inst-db">Database</label>
+            <input id="inst-db" type="text" value="postgres">
+          </div>
+          <div class="sf-field">
+            <label for="inst-ssl">SSL Mode</label>
+            <select id="inst-ssl">
+              <option value="prefer">prefer</option>
+              <option value="require">require</option>
+              <option value="disable">disable</option>
+            </select>
+          </div>
+          <div class="sf-field sf-check-wrap">
+            <label class="settings-check">
+              <input type="checkbox" id="inst-trust-cert" checked>
+              <span>Aceitar cert autoassinado</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="sf-divider">Credencial read-only (Triagem &amp; WAL)</div>
+        <div class="sf-grid">
+          <div class="sf-field">
+            <label for="inst-ro-user">Usuário RO</label>
+            <input id="inst-ro-user" type="text" placeholder="app_reaper" required>
+          </div>
+          <div class="sf-field sf-span-2">
+            <label for="inst-ro-pass">Senha RO (salva cifrada no Windows DPAPI)</label>
+            <input id="inst-ro-pass" type="password" placeholder="deixe em branco para manter a atual">
+          </div>
+        </div>
+
+        <div class="sf-divider">Ações de remediação (opcional)</div>
+        <div class="sf-toggles">
+          <label class="settings-check">
+            <input type="checkbox" id="inst-kill-en">
+            <span>Permitir cancelar/encerrar sessões (pg_signal_backend)</span>
+          </label>
+          <label class="settings-check">
+            <input type="checkbox" id="inst-drop-en">
+            <span>Permitir drop de replication slot (REPLICATION)</span>
+          </label>
+        </div>
+        <div class="sf-grid" id="sf-kill-creds" hidden>
+          <div class="sf-field">
+            <label for="inst-kill-user">Usuário Kill (opcional, padrão = RO)</label>
+            <input id="inst-kill-user" type="text" placeholder="reaper_killer">
+          </div>
+          <div class="sf-field sf-span-2">
+            <label for="inst-kill-pass">Senha Kill (opcional)</label>
+            <input id="inst-kill-pass" type="password" placeholder="deixe em branco para usar RO/atual">
+          </div>
+        </div>
+        <div class="sf-grid" id="sf-drop-creds" hidden>
+          <div class="sf-field">
+            <label for="inst-drop-user">Usuário Drop (opcional, padrão = Kill/RO)</label>
+            <input id="inst-drop-user" type="text" placeholder="reaper_drop">
+          </div>
+          <div class="sf-field sf-span-2">
+            <label for="inst-drop-pass">Senha Drop (opcional)</label>
+            <input id="inst-drop-pass" type="password" placeholder="deixe em branco para usar Kill/RO/atual">
+          </div>
+        </div>
+
+        <div class="sf-msg" id="inst-msg" hidden></div>
+
+        <div class="sf-actions">
+          <button class="btn" type="button" id="btn-test-inst">Testar conexão</button>
+          <span class="spacer"></span>
+          <button class="btn danger" type="button" id="btn-del-inst" hidden>Excluir</button>
+          <button class="btn primary" type="submit" id="btn-save-inst">Salvar instância</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script src="app.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>

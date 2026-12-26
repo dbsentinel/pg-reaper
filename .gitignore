@@ -1,0 +1,21 @@
+# Build Rust / Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Config local e segredos (ficam em %LOCALAPPDATA%\pg_reaper, mas ignora se copiados aqui)
+config.json
+config.yaml
+secrets.dat
+.env
+sql/role-app-reaper.sql
+
+# Auditoria local
+*.jsonl
+data/
+
+# IDEs / SO
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
